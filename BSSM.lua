@@ -43172,14 +43172,15 @@ do
 		while cfg.legendary.enabled and not state.disconnect do
 			-- Follow the equipment route occasionally; the hive-slot purchase branch is disabled during this hunt.
 			if os.clock() >= nextProgressionAt then
-				nextProgressionAt = os.clock() + 3
+				nextProgressionAt = os.clock() + 20
 				-- Force the original progression routine to re-check honey, eggs and gear.
 				-- Its HiveSlot purchase branch is explicitly disabled while this mode is active.
-				pcall(function()
+				local routeOk, routeError = pcall(function()
 					progression.time = nil
 					gameApi:CacheUpdate()
 					progression:Handle()
 				end)
+				if not routeOk then logger.warn("Legendary gear route: " .. tostring(routeError)) end
 			end
 			local found = getLegendaryDiscoveries()
 			local count = discoveriesCount(found)
@@ -43240,14 +43241,53 @@ do
 			inventory.time["Royal Jelly"] = nil
 			local currentInventory = inventory:Fetch() or {}
 			if (currentInventory["Royal Jelly"] or 0) < 1 then
-				-- Try the free dispenser first; the existing farming loop can be enabled from this tab.
+				-- Free dispenser first; if no RJ, buy and hatch a Basic Egg whenever
+				-- honey and an unlocked empty hive cell are available.
 				pcall(function() toyUse:Do("Free Royal Jelly Dispenser") end)
-				task.wait(5)
+				task.wait(2)
 				inventory.time["Royal Jelly"] = nil
 				currentInventory = inventory:Fetch() or {}
 				if (currentInventory["Royal Jelly"] or 0) < 1 then
-					task.wait(10)
-					continue
+					local emptyX, emptyY = nil, nil
+					local cached = gameApi:Cache()
+					local honeycomb = cached and cached.Honeycomb or {}
+					for y = 1, 10 do
+						for x = 1, 5 do
+							local hiveCell = state.hive.Cells["C" .. x .. "," .. y]
+							local column = honeycomb["x" .. x]
+							if hiveCell and not hiveCell.CellLocked.Value and not (column and column["y" .. y]) then
+								emptyX, emptyY = x, y
+								break
+							end
+						end
+						if emptyX then break end
+					end
+					if emptyX then
+						local eggPackage = { Category = "Eggs", Type = "Basic", Amount = 1 }
+						if gameApi:CanBuy(gameApi:Cache(), nil, eggPackage) then
+							logger.log("Honey available: buying a Basic Egg")
+							goTo(locations.BasicEggShop, "Basic Egg Shop")
+							task.wait(0.4)
+							local bought = gameApi:Event("ItemPackageEvent", "Purchase", eggPackage)
+							gameApi:CacheUpdate()
+							if bought then
+								goTo(localPlayer.SpawnPos.Value.Position, "Hive")
+								task.wait(0.4)
+								local eggResult, hatchOk, newHoneycomb, newDiscoveries, newEggUses = gameApi:Event("ConstructHiveCellFromEgg", emptyX, emptyY, "Basic", 1, false)
+								if hatchOk then
+									gameApi:CacheSet({ "Eggs", "Basic" }, eggResult)
+									gameApi:CacheSet("Honeycomb", newHoneycomb)
+									if newDiscoveries then gameApi:CacheSet("DiscoveredBees", newDiscoveries) end
+									if newEggUses then gameApi:CacheSet({ "Totals", "EggUses" }, newEggUses) end
+									gameApi:CacheUpdate()
+								else logger.warn("Basic Egg hatch was rejected by the game") end
+							end
+						end
+					end
+					if (currentInventory["Royal Jelly"] or 0) < 1 then
+						task.wait(5)
+						continue
+					end
 				end
 			end
 
