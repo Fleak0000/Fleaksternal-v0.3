@@ -43172,7 +43172,7 @@ do
 		while cfg.legendary.enabled and not state.disconnect do
 			-- Follow the equipment route occasionally; the hive-slot purchase branch is disabled during this hunt.
 			if os.clock() >= nextProgressionAt then
-				nextProgressionAt = os.clock() + 18
+				nextProgressionAt = os.clock() + 4
 				pcall(function() progression:Handle() end)
 			end
 			local found = getLegendaryDiscoveries()
@@ -43199,54 +43199,10 @@ do
 				continue
 			end
 
-			-- If the hive already has an unlocked empty cell, fill it with a Basic Egg when affordable.
-			-- This never buys a hive slot and never spends honey needed for an explicit tool/bag upgrade.
-			local emptyCell = nil
-			for x = 1, 5 do
-				for y = 1, 10 do
-					local candidate = state.hive.Cells:FindFirstChild("C" .. x .. "," .. y)
-					if candidate and candidate:FindFirstChild("CellLocked") and not candidate.CellLocked.Value and not candidate:FindFirstChild("Faceplate") then
-						emptyCell = candidate
-						break
-					end
-				end
-				if emptyCell then break end
-			end
-			if emptyCell then
-				local eggPackage = { Category = "Eggs", Type = "Basic", Amount = 1 }
-				inventory.time["Basic Egg"] = nil
-				if not inventory:Has({ ["Basic Egg"] = 1 }) then
-					local playerData = gameApi:Cache()
-					if gameApi:CanBuy(playerData, nil, eggPackage) then
-						goTo(locations.BasicEggShop, "Basic Egg Shop")
-						task.wait(0.3)
-						local boughtEgg = gameApi:Event("ItemPackageEvent", "Purchase", eggPackage)
-						if boughtEgg then
-							gameApi:CacheUpdate()
-							inventory.time["Basic Egg"] = nil
-							task.wait(0.6)
-						end
-					end
-				end
-				if inventory:Has({ ["Basic Egg"] = 1 }) then
-					local emptyName = emptyCell.Name
-					local eggCoords = string.match(emptyName, "^C(.+)$")
-					local eggX = eggCoords and tonumber(string.match(eggCoords, "^(%d+),"))
-					local eggY = eggCoords and tonumber(string.match(eggCoords, ",(%d+)$"))
-					if eggX and eggY then
-						if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 then pcall(goTo, localPlayer.SpawnPos.Value.Position, "Hive") end
-						local eggOk, _, eggSuccess, eggHoneycomb, eggDiscovered, eggUses = pcall(function()
-							return gameApi:Event("ConstructHiveCellFromEgg", eggX, eggY, "Basic", 1, false)
-						end)
-						if eggOk and eggSuccess then
-							gameApi:CacheSet("Honeycomb", eggHoneycomb)
-							if eggDiscovered then gameApi:CacheSet("DiscoveredBees", eggDiscovered) end
-							if eggUses then gameApi:CacheSet({ "Totals", "EggUses" }, eggUses) end
-							gameApi:CacheUpdate()
-						end
-					end
-				end
-			end
+			-- Basic Egg purchases/hatching and equipment purchases are delegated to the
+			-- original progression handler above. It uses the source script's CanBuy,
+			-- ItemPackageEvent, and HatchEgg methods. Its HiveSlot branch is guarded by
+			-- `not cfg.legendary.enabled`, so this mode never buys hive slots.
 
 			-- Prefer a Basic Bee or a non-legendary cell. Never purchase or claim hive slots.
 			targetCell = nil
@@ -43297,9 +43253,13 @@ do
 				return gameApi:Event("ConstructHiveCellFromEgg", cellX, cellY, "RoyalJelly", 1, false)
 			end)
 			if ok and success then
+				-- Match the original Auto Royal Jelly routine: update the egg inventory
+				-- count as well as the hive/discovery caches after the server accepts it.
+				gameApi:CacheSet({ "Eggs", "RoyalJelly" }, constructResult)
 				gameApi:CacheSet("Honeycomb", honeycombData)
 				if discoveredBees then gameApi:CacheSet("DiscoveredBees", discoveredBees) end
 				if eggUses then gameApi:CacheSet({ "Totals", "EggUses" }, eggUses) end
+				inventory.time["Royal Jelly"] = nil
 				task.wait(0.6)
 				local afterType = targetCell.Parent and targetCell:FindFirstChild("CellType") and targetCell.CellType.Value
 				local updated = getLegendaryDiscoveries()
