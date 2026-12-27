@@ -43172,8 +43172,14 @@ do
 		while cfg.legendary.enabled and not state.disconnect do
 			-- Follow the equipment route occasionally; the hive-slot purchase branch is disabled during this hunt.
 			if os.clock() >= nextProgressionAt then
-				nextProgressionAt = os.clock() + 4
-				pcall(function() progression:Handle() end)
+				nextProgressionAt = os.clock() + 3
+				-- Force the original progression routine to re-check honey, eggs and gear.
+				-- Its HiveSlot purchase branch is explicitly disabled while this mode is active.
+				pcall(function()
+					progression.time = nil
+					gameApi:CacheUpdate()
+					progression:Handle()
+				end)
 			end
 			local found = getLegendaryDiscoveries()
 			local count = discoveriesCount(found)
@@ -43204,22 +43210,21 @@ do
 			-- ItemPackageEvent, and HatchEgg methods. Its HiveSlot branch is guarded by
 			-- `not cfg.legendary.enabled`, so this mode never buys hive slots.
 
-			-- Prefer a Basic Bee or a non-legendary cell. Never purchase or claim hive slots.
+			-- Use Royal Jelly on ANY occupied bee cell. Prefer non-Legendary cells,
+			-- but if every bee is Legendary, reroll a duplicate rather than doing nothing.
+			local anyOccupiedCell = nil
 			targetCell = nil
 			for _, cell in ipairs(state.hive.Cells:GetChildren()) do
 				local cellType = cell:FindFirstChild("CellType")
-				if cellType and cell.Name:match("^C%d+,%d+$") then
-					if cellType.Value == "BasicBee" then targetCell = cell; break end
-					if not legendaryBeeTypes[cellType.Value] and not targetCell then targetCell = cell end
+				if cellType and cell.Name:match("^C%d+,%d+$") and cellType.Value ~= "Empty" then
+					anyOccupiedCell = anyOccupiedCell or cell
+					if not legendaryBeeTypes[cellType.Value] then
+						targetCell = cell
+						if cellType.Value == "BasicBee" then break end
+					end
 				end
 			end
-			-- If all occupied cells are legendary duplicates, reuse one duplicate to seek a new type.
-			if not targetCell then
-				for _, cell in ipairs(state.hive.Cells:GetChildren()) do
-					local cellType = cell:FindFirstChild("CellType")
-					if cellType and legendaryBeeTypes[cellType.Value] and found[cellType.Value] then targetCell = cell; break end
-				end
-			end
+			targetCell = targetCell or anyOccupiedCell
 
 			if not targetCell then
 				ui.Notify("Legendary / Honeystorm", "No usable hive cell found; hunt paused")
@@ -43233,12 +43238,14 @@ do
 			if not cellX or not cellY then task.wait(1); continue end
 
 			inventory.time["Royal Jelly"] = nil
-			if not inventory:Has({ ["Royal Jelly"] = 1 }) then
+			local currentInventory = inventory:Fetch() or {}
+			if (currentInventory["Royal Jelly"] or 0) < 1 then
 				-- Try the free dispenser first; the existing farming loop can be enabled from this tab.
 				pcall(function() toyUse:Do("Free Royal Jelly Dispenser") end)
 				task.wait(5)
 				inventory.time["Royal Jelly"] = nil
-				if not inventory:Has({ ["Royal Jelly"] = 1 }) then
+				currentInventory = inventory:Fetch() or {}
+				if (currentInventory["Royal Jelly"] or 0) < 1 then
 					task.wait(10)
 					continue
 				end
