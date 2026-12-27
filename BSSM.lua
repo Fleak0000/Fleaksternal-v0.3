@@ -43157,6 +43157,7 @@ do
 	local function legendaryHuntLoop()
 		local announcedComplete = false
 		local targetCell = nil
+		local nextProgressionAt = 0
 		local function discoveriesCount(found)
 			local count = 0
 			for _ in pairs(found) do count += 1 end
@@ -43169,6 +43170,11 @@ do
 			return nil
 		end
 		while cfg.legendary.enabled and not state.disconnect do
+			-- Follow the equipment route occasionally; the hive-slot purchase branch is disabled during this hunt.
+			if os.clock() >= nextProgressionAt then
+				nextProgressionAt = os.clock() + 18
+				pcall(function() progression:Handle() end)
+			end
 			local found = getLegendaryDiscoveries()
 			local count = discoveriesCount(found)
 			if count >= 4 then
@@ -43182,6 +43188,7 @@ do
 				cfg.autoquest.enabled = false
 				cfg.dispensers.royaljelly = false
 				if threads:Get("Autofarm") then threads:Cancel("Autofarm") end
+				if threads:Get("autodig") then threads:Cancel("autodig") end
 				saveConfig()
 				if controls["Legendary Hunt"] then controls["Legendary Hunt"].Set(false) end
 				break
@@ -43213,9 +43220,12 @@ do
 					if gameApi:CanBuy(playerData, nil, eggPackage) then
 						goTo(locations.BasicEggShop, "Basic Egg Shop")
 						task.wait(0.3)
-						gameApi:Event("ItemPackageEvent", "Purchase", eggPackage)
-						gameApi:CacheUpdate()
-						task.wait(0.5)
+						local boughtEgg = gameApi:Event("ItemPackageEvent", "Purchase", eggPackage)
+						if boughtEgg then
+							gameApi:CacheUpdate()
+							inventory.time["Basic Egg"] = nil
+							task.wait(0.6)
+						end
 					end
 				end
 				if inventory:Has({ ["Basic Egg"] = 1 }) then
@@ -45619,6 +45629,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				["2652364563"] = true,
 				["2652424740"] = true,
 				["6077288982"] = true,
+				["1471882621"] = true, -- Royal Jelly token priority
 			},
 			duped = { ["2000457501"] = true, ["1104415222"] = true, ["6077288982"] = true },
 			sprout = {
@@ -62905,7 +62916,7 @@ do
 					end
 				end
 
-				if state.bees >= 25 and (not playerData.Totals.Purchases.HiveSlots or playerData.Totals.Purchases.HiveSlots < 25) then
+				if not cfg.legendary.enabled and state.bees >= 25 and (not playerData.Totals.Purchases.HiveSlots or playerData.Totals.Purchases.HiveSlots < 25) then
 					local slotPackage = { Category = "HiveSlot", Amount = 1 }
 					local amount = secureCall(gameApi.ItemPackages.GetCost, slotPackage, playerData).Amount
 
@@ -66636,12 +66647,14 @@ more accurate dodging]],
 				local hookFolder = huntTab.AddFolder("Webhook Settings")
 				local legendaryCfg = cfg.legendary
 				huntFolder.AddLabel("Goal: discover 4 unique Legendary bee types. No hive slots are purchased.")
-				huntFolder.AddLabel("Uses Royal Jelly on existing hive cells and stops after 4 unique types.")
+				huntFolder.AddLabel("Uses Royal Jelly and reachable field tokens; stops after 4 unique types.")
 				local function setHuntAutomation(enabled)
+					cfg.legendary.enabled = enabled
 					-- One-click, goal-limited setup: farm tokens, convert a full bag, and work through bear quests.
 					cfg.autofarm.enabled = enabled
 					cfg.autoquest.enabled = enabled
 					cfg.dispensers.royaljelly = enabled
+					cfg.autofarm.autodig = enabled
 					cfg.convert.convertHoney = true
 					cfg.convert.convertHoneyAt = 100
 					local questOptions = {"pollen", "goo", "mobs", "ragetokens", "puffshrooms", "memorymatch", "blackbear", "blackbear2", "motherbear", "pandabear", "sciencebear", "dapperbear", "onett", "spiritbear", "brownbear", "buckobee", "rileybee", "honeybee", "polarbear"}
@@ -66656,6 +66669,14 @@ more accurate dodging]],
 					elseif not enabled and threads:Get("Autofarm") then
 						threads:Cancel("Autofarm")
 						stopMovement()
+					end
+					if enabled and not threads:Get("autodig") then
+						threads:Add("autodig", function()
+							while cfg.legendary.enabled and RunService.Heartbeat:Wait() do
+								if not state.stop and not state.stopdig then secureCall(gameApi.LocalCollect) end
+								task.wait(0.1)
+							end
+						end)
 					end
 				end
 				controls["Legendary Hunt"] = huntFolder.AddSwitch("START / STOP — 4 LEGENDARIES", function(enabled)
@@ -66673,8 +66694,8 @@ more accurate dodging]],
 						gameApi:Event("PlayerSettingsEvent", "RollToLegendary", false)
 					end
 				end, "legendary", "enabled")
-				resourceFolder.AddLabel("One switch handles farming, token pickup, full-bag conversion, free Royal Jelly and bear quests.")
-				resourceFolder.AddLabel("It only works toward 4 unique Legendary bees. No hive slots, tool upgrades or bag shopping.")
+				resourceFolder.AddLabel("One switch farms, digs, collects tokens, converts full bags and works bear quests.")
+				resourceFolder.AddLabel("It can buy useful tools and bags along the way, but NEVER buys hive slots.")
 				hookFolder.AddTextBox("Discord Webhook URL", function(url)
 					if url == "" or string.find(url, "discord.com/api/webhooks/") or string.find(url, "discordapp.com/api/webhooks/") then
 						cfg.webhook.url = url
