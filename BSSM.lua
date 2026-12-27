@@ -43170,18 +43170,7 @@ do
 			return nil
 		end
 		while cfg.legendary.enabled and not state.disconnect do
-			-- Follow the equipment route occasionally; the hive-slot purchase branch is disabled during this hunt.
-			if os.clock() >= nextProgressionAt then
-				nextProgressionAt = os.clock() + 20
-				-- Force the original progression routine to re-check honey, eggs and gear.
-				-- Its HiveSlot purchase branch is explicitly disabled while this mode is active.
-				local routeOk, routeError = pcall(function()
-					progression.time = nil
-					gameApi:CacheUpdate()
-					progression:Handle()
-				end)
-				if not routeOk then logger.warn("Legendary gear route: " .. tostring(routeError)) end
-			end
+			-- Royal Jelly is checked before the original progression route.
 			local found = getLegendaryDiscoveries()
 			local count = discoveriesCount(found)
 			if count >= 4 then
@@ -43241,54 +43230,23 @@ do
 			inventory.time["Royal Jelly"] = nil
 			local currentInventory = inventory:Fetch() or {}
 			if (currentInventory["Royal Jelly"] or 0) < 1 then
-				-- Free dispenser first; if no RJ, buy and hatch a Basic Egg whenever
-				-- honey and an unlocked empty hive cell are available.
+				-- Claim the free dispenser first. If RJ is still unavailable, hand off to
+				-- the source progression handler for Basic Egg buying/hatching and gear.
 				pcall(function() toyUse:Do("Free Royal Jelly Dispenser") end)
-				task.wait(2)
+				task.wait(1)
 				inventory.time["Royal Jelly"] = nil
 				currentInventory = inventory:Fetch() or {}
-				if (currentInventory["Royal Jelly"] or 0) < 1 then
-					local emptyX, emptyY = nil, nil
-					local cached = gameApi:Cache()
-					local honeycomb = cached and cached.Honeycomb or {}
-					for y = 1, 10 do
-						for x = 1, 5 do
-							local hiveCell = state.hive.Cells["C" .. x .. "," .. y]
-							local column = honeycomb["x" .. x]
-							if hiveCell and not hiveCell.CellLocked.Value and not (column and column["y" .. y]) then
-								emptyX, emptyY = x, y
-								break
-							end
-						end
-						if emptyX then break end
-					end
-					if emptyX then
-						local eggPackage = { Category = "Eggs", Type = "Basic", Amount = 1 }
-						if gameApi:CanBuy(gameApi:Cache(), nil, eggPackage) then
-							logger.log("Honey available: buying a Basic Egg")
-							goTo(locations.BasicEggShop, "Basic Egg Shop")
-							task.wait(0.4)
-							local bought = gameApi:Event("ItemPackageEvent", "Purchase", eggPackage)
-							gameApi:CacheUpdate()
-							if bought then
-								goTo(localPlayer.SpawnPos.Value.Position, "Hive")
-								task.wait(0.4)
-								local eggResult, hatchOk, newHoneycomb, newDiscoveries, newEggUses = gameApi:Event("ConstructHiveCellFromEgg", emptyX, emptyY, "Basic", 1, false)
-								if hatchOk then
-									gameApi:CacheSet({ "Eggs", "Basic" }, eggResult)
-									gameApi:CacheSet("Honeycomb", newHoneycomb)
-									if newDiscoveries then gameApi:CacheSet("DiscoveredBees", newDiscoveries) end
-									if newEggUses then gameApi:CacheSet({ "Totals", "EggUses" }, newEggUses) end
-									gameApi:CacheUpdate()
-								else logger.warn("Basic Egg hatch was rejected by the game") end
-							end
-						end
-					end
-					if (currentInventory["Royal Jelly"] or 0) < 1 then
-						task.wait(5)
-						continue
-					end
+				if (currentInventory["Royal Jelly"] or 0) < 1 and os.clock() >= nextProgressionAt then
+					nextProgressionAt = os.clock() + 3
+					local routeOk, routeError = pcall(function()
+						progression.time = nil
+						gameApi:CacheUpdate()
+						progression:Handle()
+					end)
+					if not routeOk then logger.warn("Legendary progression route: " .. tostring(routeError)) end
 				end
+				task.wait(1)
+				continue
 			end
 
 			if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 then
@@ -66650,7 +66608,7 @@ more accurate dodging]],
 			safeRun("Menu section Legendary", function()
 				local huntTab = controls.legendary
 				local huntFolder = huntTab.AddFolder("Legendary Discovery")
-				local resourceFolder = huntTab.AddFolder("Honey Progress", true)
+				local resourceFolder = huntTab.AddFolder("Honey Progress")
 				local hookFolder = huntTab.AddFolder("Webhook Settings")
 				local legendaryCfg = cfg.legendary
 				huntFolder.AddLabel("Goal: discover 4 unique Legendary bee types. No hive slots are purchased.")
@@ -66701,8 +66659,9 @@ more accurate dodging]],
 						gameApi:Event("PlayerSettingsEvent", "RollToLegendary", false)
 					end
 				end, "legendary", "enabled")
-				resourceFolder.AddLabel("One switch farms, digs, collects tokens, converts full bags and works bear quests.")
-				resourceFolder.AddLabel("It can buy useful tools and bags along the way, but NEVER buys hive slots.")
+				resourceFolder.AddLabel("Priority: use available Royal Jelly on bees first; target 4 unique Legendary types.")
+				resourceFolder.AddLabel("When RJ runs out: original progression buys Basic Eggs, walks to the hive and hatches them, then buys affordable gear.")
+				resourceFolder.AddLabel("Farms, digs, collects tokens, converts full bags and works bear quests. NEVER buys hive slots.")
 				hookFolder.AddTextBox("Discord Webhook URL", function(url)
 					if url == "" or string.find(url, "discord.com/api/webhooks/") or string.find(url, "discordapp.com/api/webhooks/") then
 						cfg.webhook.url = url
